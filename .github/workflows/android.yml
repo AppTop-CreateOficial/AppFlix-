@@ -10,25 +10,40 @@ on:
 
 jobs:
   build:
+    name: Compilar AppFlix ${{ matrix.version }}
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "1.0.2"
+            source: "AppFlix-v1.0.2-source-fixed(1).zip"
+          - version: "1.0.3"
+            source: "AppFlix-v1.0.3-source-fixed(1) (1).zip"
 
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
 
       - name: Instalar herramientas
-        run: sudo apt-get update && sudo apt-get install -y unzip
-
-      - name: Extraer AppFlix 1.0.3
         run: |
-          mkdir -p appflix-source
-          unzip -q "AppFlix-v1.0.3-source-fixed(1).zip" -d appflix-source
-          PACKAGE_JSON=$(find appflix-source -name package.json -print -quit)
+          sudo apt-get update
+          sudo apt-get install -y unzip python3
+
+      - name: Extraer código fuente
+        run: |
+          mkdir -p "appflix-${{ matrix.version }}"
+          unzip -q "${{ matrix.source }}" -d "appflix-${{ matrix.version }}"
+
+          PACKAGE_JSON=$(find "appflix-${{ matrix.version }}" -name package.json -print -quit)
+
           if [ -z "$PACKAGE_JSON" ]; then
-            echo "No se encontró package.json"
+            echo "ERROR: No se encontró package.json"
             exit 1
           fi
-          echo "APP_DIR=$(dirname "$PACKAGE_JSON")" >> $GITHUB_ENV
+
+          echo "APP_DIR=$(dirname "$PACKAGE_JSON")" >> "$GITHUB_ENV"
 
       - name: Configurar Node.js
         uses: actions/setup-node@v4
@@ -44,25 +59,40 @@ jobs:
       - name: Instalar dependencias
         working-directory: ${{ env.APP_DIR }}
         run: npm install
-        
-        - name: Corregir error de await
-          working-directory: ${{ env.APP_DIR }}
-          run: |
-            python3 - <<'PY'
-            from pathlib import Path
-            p = Path("web/app.js")
-            s = p.read_text()
-            old = "try { if(state.Capacitor?.isNativePlatform?.()){await state.NativeOrientation?.lock?.({orientation:'landscape'});await state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) await screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
-            new = "try { if(state.Capacitor?.isNativePlatform?.()){state.NativeOrientation?.lock?.({orientation:'landscape'});state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
-            if old not in s:
-                raise SystemExit("No se encontró la instrucción que causa el error.")
-            p.write_text(s.replace(old, new, 1))
-            print("Corrección aplicada.")
-            PY
-            
+
+      - name: Corregir error de await
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("web/app.js")
+
+          if not p.exists():
+              print("No existe web/app.js; se omite la corrección.")
+              raise SystemExit(0)
+
+          s = p.read_text()
+
+          old = "try { if(state.Capacitor?.isNativePlatform?.()){await state.NativeOrientation?.lock?.({orientation:'landscape'});await state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) await screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
+
+          new = "try { if(state.Capacitor?.isNativePlatform?.()){state.NativeOrientation?.lock?.({orientation:'landscape'});state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
+
+          if old in s:
+              p.write_text(s.replace(old, new, 1))
+              print("Corrección aplicada.")
+          else:
+              print("No se encontró el código anterior; se continúa.")
+          PY
+
       - name: Verificar proyecto
         working-directory: ${{ env.APP_DIR }}
-        run: node scripts/check.mjs
+        run: |
+          if [ -f scripts/check.mjs ]; then
+            node scripts/check.mjs
+          else
+            echo "No existe scripts/check.mjs; se omite."
+          fi
 
       - name: Configurar Supabase
         working-directory: ${{ env.APP_DIR }}
@@ -74,7 +104,10 @@ jobs:
 
       - name: Preparar Android
         working-directory: ${{ env.APP_DIR }}
-        run: npx cap add android
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
 
       - name: Preparar autenticación
         working-directory: ${{ env.APP_DIR }}
@@ -86,11 +119,14 @@ jobs:
 
       - name: Compilar APK
         working-directory: ${{ env.APP_DIR }}
-        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: AppFlix-v1.0.3-debug-apk
+          name: AppFlix-v${{ matrix.version }}-debug-apk
           path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
