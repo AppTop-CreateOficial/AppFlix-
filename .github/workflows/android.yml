@@ -13,26 +13,44 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar código
+      - name: Descargar repositorio
         uses: actions/checkout@v4
+
+      - name: Instalar herramientas
+        run: sudo apt-get update && sudo apt-get install -y unzip
+
+      - name: Extraer AppFlix 1.0.3
+        run: |
+          mkdir -p appflix-source
+          unzip -q "AppFlix-v1.0.3-source-fixed(1).zip" -d appflix-source
+          PACKAGE_JSON=$(find appflix-source -name package.json -print -quit)
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "No se encontró package.json"
+            exit 1
+          fi
+          echo "APP_DIR=$(dirname "$PACKAGE_JSON")" >> $GITHUB_ENV
 
       - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
-          cache: npm
+          node-version: 22
 
       - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
 
       - name: Instalar dependencias
+        working-directory: ${{ env.APP_DIR }}
         run: npm install
 
+      - name: Verificar proyecto
+        working-directory: ${{ env.APP_DIR }}
+        run: node scripts/check.mjs
+
       - name: Configurar Supabase
+        working-directory: ${{ env.APP_DIR }}
         run: node scripts/configure-supabase.mjs
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
@@ -40,20 +58,24 @@ jobs:
           APPFLIX_AUTH_REDIRECT_URL: ${{ vars.APPFLIX_AUTH_REDIRECT_URL }}
 
       - name: Preparar Android
+        working-directory: ${{ env.APP_DIR }}
         run: npx cap add android
 
-      - name: Preparar enlace de autenticación
+      - name: Preparar autenticación
+        working-directory: ${{ env.APP_DIR }}
         run: node scripts/patch-android.mjs
 
       - name: Sincronizar Capacitor
+        working-directory: ${{ env.APP_DIR }}
         run: npx cap sync android
 
       - name: Compilar APK
+        working-directory: ${{ env.APP_DIR }}
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: AppFlix-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: AppFlix-v1.0.3-debug-apk
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
