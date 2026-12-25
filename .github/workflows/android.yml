@@ -44,7 +44,22 @@ jobs:
       - name: Instalar dependencias
         working-directory: ${{ env.APP_DIR }}
         run: npm install
-
+        
+        - name: Corregir error de await
+          working-directory: ${{ env.APP_DIR }}
+          run: |
+            python3 - <<'PY'
+            from pathlib import Path
+            p = Path("web/app.js")
+            s = p.read_text()
+            old = "try { if(state.Capacitor?.isNativePlatform?.()){await state.NativeOrientation?.lock?.({orientation:'landscape'});await state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) await screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
+            new = "try { if(state.Capacitor?.isNativePlatform?.()){state.NativeOrientation?.lock?.({orientation:'landscape'});state.NativeStatusBar?.hide?.();} else if(screen.orientation?.lock) screen.orientation.lock('landscape').catch(()=>{}); } catch {}"
+            if old not in s:
+                raise SystemExit("No se encontró la instrucción que causa el error.")
+            p.write_text(s.replace(old, new, 1))
+            print("Corrección aplicada.")
+            PY
+            
       - name: Verificar proyecto
         working-directory: ${{ env.APP_DIR }}
         run: node scripts/check.mjs
